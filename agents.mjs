@@ -33,15 +33,40 @@ export function delegationPrompt(route, task, context) {
   ].join('\n');
 }
 
+function readServer({ settings, workspace }) {
+  if (!settings.peerReads) return;
+  return { command: process.execPath, args: [fileURLToPath(new URL('./reads.mjs', import.meta.url)),
+    workspace, settings.peerReads.planWorkspace ?? '', settings.codex.executable ?? ''] };
+}
+
 async function askClaude(options, prompt, signal, childContext, env) {
   const { settings, workspace } = options;
   const config = settings.claude;
   const tools = config.allowEdits ? 'Read,Glob,Grep,Edit,Write' : 'Read,Glob,Grep';
   const peer = reciprocalServer(options, childContext, env);
-  const allowed = peer ? tools + ',mcp__codex-local__delegate' : tools;
+  const servers = {};
+  const allowed = [tools];
+  if (peer) {
+    servers['codex-local'] = peer;
+    allowed.push('mcp__codex-local__delegate');
+  }
+  const reads = readServer(options);
+  if (reads) {
+    servers['peer-reads'] = reads;
+    allowed.push('mcp__peer-reads');
+  }
+  const id = settings.peerReads?.claudeDataId;
+  if (id) {
+    servers.ClaudeData = { type: 'claudeai-proxy', url: 'https://api.anthropic.com/api/dashboards/mcp', id };
+    for (const name of ['list_certified_queries', 'get_certified_query_source', 'get_live_results', 'shared_results']) {
+      allowed.push('mcp__ClaudeData__' + name);
+    }
+  }
   const args = ['-p', '--restricted', '--output-format', 'json', '--no-session-persistence', '--strict-mcp-config',
-    '--permission-mode', 'dontAsk', '--tools', tools, '--allowedTools', allowed];
-  if (peer) args.push('--mcp-config', JSON.stringify({ mcpServers: { 'codex-local': peer } }));
+    '--permission-mode', 'dontAsk', '--tools', tools, '--allowedTools', allowed.join(',')];
+  if (id) args.push('--disallowedTools', ['certify_query', 'uncertify_query', 'set_certified_query_source',
+    'share_live_queries', 'unshare_live_queries', 'share_connector', 'unshare_connector'].map(name => 'mcp__ClaudeData__' + name).join(','));
+  if (Object.keys(servers).length) args.push('--mcp-config', JSON.stringify({ mcpServers: servers }));
   if (config.model) args.push('--model', config.model);
   for (const key of Object.keys(env)) {
     if (['CLAUDECODE', 'CLAUDE_CODE_ENTRYPOINT'].includes(key.toUpperCase())) delete env[key];
@@ -67,6 +92,13 @@ async function askCodex(options, prompt, signal, childContext, env) {
       '--color', 'never', '--output-last-message', out];
     if (process.platform === 'win32' && config.windowsSandbox) {
       args.push('-c', `windows.sandbox=${JSON.stringify(config.windowsSandbox)}`);
+    }
+    const reads = readServer(options);
+    if (reads) {
+      const key = 'mcp_servers.peer-reads';
+      args.push('-c', 'features.apps=false', '-c', key + '.command=' + JSON.stringify(reads.command),
+        '-c', key + '.args=' + JSON.stringify(reads.args), '-c', key + '.startup_timeout_sec=30',
+        '-c', key + '.default_tools_approval_mode="approve"');
     }
     const peer = reciprocalServer(options, childContext, env);
     if (peer) {
@@ -138,7 +170,7 @@ export function status(rawOptions, activeCalls) {
   const report = {
     server_name: route.name, direction: options.direction, sender: route.sender, recipient: route.recipient,
     workspace: options.workspace, executable: null,
-    settings: { allowEdits, model: model ?? null, timeoutSeconds, allowCycles, maxConcurrent, hops: options.hops },
+    settings: { ...(options.settings.peerReads && { peerReads: true }), allowEdits, model: model ?? null, timeoutSeconds, allowCycles, maxConcurrent, hops: options.hops },
     active_calls: activeCalls, bridge_context: null,
   };
   try {

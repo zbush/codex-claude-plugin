@@ -49,9 +49,16 @@ function recipient(agent, value = {}) {
 }
 
 function validateSettings(value) {
-  strictObject(value, ['claude', 'codex', 'timeoutSeconds', 'allowCycles', 'maxConcurrent'], 'settings');
+  strictObject(value, ['claude', 'codex', 'timeoutSeconds', 'allowCycles', 'maxConcurrent', 'peerReads'], 'settings');
+  if (value.peerReads !== undefined) {
+    strictObject(value.peerReads, ['claudeDataId', 'planWorkspace'], 'peerReads');
+    const { claudeDataId, planWorkspace } = value.peerReads;
+    if (claudeDataId !== undefined && (typeof claudeDataId !== 'string' || !/^[a-zA-Z0-9_-]{1,128}$/.test(claudeDataId))) throw new Error('Invalid Claude Data connector ID.');
+    if (planWorkspace !== undefined && (typeof planWorkspace !== 'string' || resolve(planWorkspace) !== planWorkspace)) throw new Error('Use a canonical absolute plan workspace.');
+  }
   const { timeoutSeconds = 300, maxConcurrent = 4, allowCycles = false } = value;
   return {
+    ...(value.peerReads && { peerReads: value.peerReads }),
     claude: recipient('claude', value.claude), codex: recipient('codex', value.codex),
     timeoutSeconds: positiveInteger(timeoutSeconds, 'timeoutSeconds', 86400),
     maxConcurrent: positiveInteger(maxConcurrent, 'maxConcurrent'),

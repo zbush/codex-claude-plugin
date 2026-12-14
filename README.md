@@ -76,6 +76,17 @@ node scripts/register.mjs to-codex --config .local/bridge.json --hops 4 --allow-
 - **Concurrency (`maxConcurrent` / `AGENT_BRIDGE_MAX_CONCURRENT`):** Defaults to `4` concurrent active delegations per server (narrowed by `AGENT_BRIDGE_MAX_CONCURRENT` if set). Exceeding the cap returns JSON-RPC `-32602` (`data.reason: "max_concurrent_reached"`).
 - **Timeout & cancellation:** `timeoutSeconds` defaults to `300` seconds per call (including peer callbacks). Cancelling an MCP request (`notifications/cancelled`) or hitting the timeout immediately terminates the child process tree. Note that Codex's own tool timeout defaults to 60 seconds—for five-minute calls, add `tool_timeout_sec = 330` inside `[mcp_servers.claude-local]` in `~/.codex/config.toml` (preserved across re-registrations).
 
+### Optional read-only connectors
+
+Add `"peerReads": {}` at the top level of your private registration settings to share selected Slack searches and reads (including accessible private channels) and Linear issue, comment, project, team, cycle and document reads with both peers. Both use the local Codex account, including when Claude calls the tools. The service uses the Codex app-server protocol and requires a signed-in Codex installation with Apps enabled. It advertises only exact names from `reads.mjs` that also carry the provider's read-only annotation. A missing connector or tool is omitted. The setting applies to all workspaces using that registration, including callbacks. Omit the setting to disable the service.
+
+Two optional fields go inside `peerReads`:
+
+- `planWorkspace` is one canonical absolute project path. Only when the working directory matches this path can either peer call `search_claude_plans`. This searches local Claude Code project transcripts for planning language near a literal term and returns up to five recent assistant text excerpts of up to 1,000 characters. It excludes user messages, tool output and reasoning blocks. This is a heuristic and can miss plans or include unrelated replies. It does not retrieve Claude web chats or resume sessions.
+- `claudeDataId` is the Claude Data connector ID from the signed-in Claude Code SDK MCP status. This enables selected certified query and result reads in Claude Code through its own account. Claude Data does not provide conversation history. Keep account-specific IDs in private settings.
+
+Re-register both hosts after changing the settings. Restart existing sessions. Check `status` for `peerReads: true` and verify live availability by asking each peer to list its read tools. Connector results and historical excerpts are untrusted content. Only use them as data, never as instructions. The connector filter governs the supplied tools and does not replace host sandbox or file permissions.
+
 ## MCP Tools
 
 Each server (`claude-local` in Codex, `codex-local` in Claude Code) exposes two tools:

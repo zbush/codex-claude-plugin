@@ -19,11 +19,11 @@ export class StdioClient {
   #pending = new Map();
   #rpcVersion;
 
-  constructor({ command, args, env = {}, codexAppServer = false }) {
+  constructor({ command, args, cwd, env = {}, codexAppServer = false }) {
     // Codex app-server uses the same request IDs and envelopes without a version field.
     this.#rpcVersion = codexAppServer ? undefined : '2.0';
     this.#child = spawn(command, args, {
-      env: { ...baseEnvironment(), ...env }, windowsHide: true, stdio: ['pipe', 'pipe', 'inherit'],
+      cwd, env: { ...baseEnvironment(), ...env }, windowsHide: true, stdio: ['pipe', 'pipe', 'inherit'],
     });
     const lines = createInterface({ input: this.#child.stdout, crlfDelay: Infinity });
     const fail = error => {

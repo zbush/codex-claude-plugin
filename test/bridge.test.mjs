@@ -1,3 +1,4 @@
+import { selectReads, searchPlans } from '../reads.mjs';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtemp, rm, writeFile, access, mkdir, readFile, chmod, copyFile } from 'node:fs/promises';
@@ -513,4 +514,47 @@ test('Codex registration patches real user TOML and removal preserves other regi
   const after = await readFile(path, 'utf8');
   assert.ok(after.includes('[mcp_servers.other]'));
   assert.ok(!after.includes('[mcp_servers.claude-local]'));
+});
+
+test('connector policy requires exact names and a non-destructive read hint', () => {
+  const read = { inputSchema: {}, annotations: { readOnlyHint: true } };
+  const catalog = {
+    'slack.slack_search_channels': read, 'linear.list_issues': read,
+    'linear.save_issue': read, 'slack.slack_send_message': read,
+    'linear.get_issue': { inputSchema: {} },
+    'linear.get_project': { ...read, annotations: { readOnlyHint: true, destructiveHint: true } },
+  };
+  assert.deepEqual([...selectReads(catalog).keys()], ['slack_search_channels', 'linear_list_issues']);
+  for (const peerReads of [true, { planWorkspace: '../other' }, { claudeDataId: 'unsafe/id' }, { url: 'other' }]) {
+    assert.throws(() => readOptions(['to-claude', '--settings-json', JSON.stringify({ peerReads })]));
+  }
+});
+
+test('plan search only returns matching assistant text in this workspace', async t => {
+  const root = realpathSync.native(await tempDirectory(t));
+  const workspace = join(root, 'test');
+  const dir = join(root, workspace.replace(/[^a-zA-Z0-9]/g, '-'));
+  await mkdir(dir);
+  const row = { type: 'assistant', cwd: workspace, message: { role: 'assistant',
+    content: [{ type: 'text', text: 'Roadmap plan' }, { type: 'thinking', text: 'Private plan' }] } };
+  const lines = [row, row, { ...row, isSidechain: true }, { ...row, type: 'user' }, { ...row, cwd: workspace + '-other' }];
+  await writeFile(join(dir, 'a'.repeat(36) + '.jsonl'), lines.map(o => JSON.stringify(o)).join('\n'));
+  const result = await searchPlans(workspace, 'plan', undefined, root);
+  assert.deepEqual(result.map(r => r.excerpt), ['Roadmap plan']);
+  await assert.rejects(searchPlans(workspace, '', undefined, root));
+});
+
+test('both peers use the selected read server with isolated settings', async t => {
+  const peerReads = { claudeDataId: 'test-id' };
+  const claude = await connect(t, 'to-claude', 1, { peerReads });
+  const argv = inspectReply(await claude.call(), 'Codex', 'Claude Code', claude.workspace);
+  const servers = JSON.parse(argv[argv.indexOf('--mcp-config') + 1]).mcpServers;
+  assert.deepEqual(Object.keys(servers), ['peer-reads', 'ClaudeData']);
+  assert.ok(argv.includes('--strict-mcp-config'));
+  assert.match(argv[argv.indexOf('--disallowedTools') + 1], /__share_connector/);
+  assert.doesNotMatch(argv[argv.indexOf('--allowedTools') + 1], /__share_connector/);
+  const codex = await connect(t, 'to-codex', 1, { peerReads });
+  const args = inspectReply(await codex.call(), 'Claude Code', 'Codex', codex.workspace);
+  assert.ok(args.includes('features.apps=false'));
+  assert.ok(args.some(arg => arg.startsWith('mcp_servers.peer-reads.args=')));
 });
